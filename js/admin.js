@@ -45,11 +45,18 @@
   /* ---------- تحميل البيانات ---------- */
   function loadMeta(force) {
     if (M.meta && !force) return Promise.resolve();
-    return api('list', { entities: ['departments', 'years', 'instructors'] }).then(function (d) {
+    // الطلب جارٍ بالفعل (الصفحة تُرسم مرتين بعد الدخول): ننتظر نفسه بدل إرسال طلب ثانٍ مطابق
+    if (M.metaP && !force) return M.metaP;
+    var who = M.who;
+    var p = M.metaP = api('list', { entities: ['departments', 'years', 'instructors'] }).then(function (d) {
+      if (M.who !== who) return;   // وصل بعد الخروج أو الدخول بحساب آخر
       M.meta = d;
       if (!isAdmin()) M.dept = S.boot.user.dept_id;
       else if (M.dept && !deptName(M.dept)) M.dept = '';
     });
+    var done = function () { if (M.metaP === p) M.metaP = null; };
+    p.then(done, done);
+    return p;
   }
   /** يتجاهل نتيجة طلب وصلت بعد أن انتقل المستخدم إلى تبويب أو قسم آخر
       (سابقاً كانت تُرسم فوق التبويب الجديد، مثل ظهور إحصائيات «المتابعة» داخل «التدريسيون») */
@@ -121,17 +128,20 @@
   });
   function render(parts) {
     // دخول جديد (بعد الخروج أو بحساب آخر): يبدأ بلا قسم مختار وبلا بيانات قديمة
-    if (M.who !== S.token) { M.who = S.token; M.dept = ''; M.meta = null; M.data = {}; }
+    if (M.who !== S.token) { M.who = S.token; M.dept = ''; M.meta = null; M.metaP = null; M.statsP = null; M.data = {}; }
     var tab = parts[0] || 'dash', def = TABS.filter(function (t) { return t[0] === tab; })[0];
     if (!def || (def[2] && !isAdmin())) tab = 'dash';
     M.tab = tab;
     var seq = ++M.seq;
+    // أرقام «المتابعة» تُطلب مع القوائم في الوقت نفسه بدل انتظارها (طلب متتالٍ أقل عند الدخول)
+    if (tab !== 'dash') M.statsP = null;
+    else if (!M.statsP) { M.statsP = api('stats'); M.statsP.catch(function () {}); }
     loadMeta().then(function () {
       if (seq !== M.seq) return;
       if (locked(tab)) { toast('اختر القسم من «المتابعة» أولاً', 'info'); return A.go('#/admin'); }
       frame(A.loading);
       return VIEW[tab]();
-    }).catch(function (e) { if (e === STALE || seq !== M.seq) return; if (M.meta) frame('<div class="note bad">' + esc(e.message) + '</div>'); else A.mount('<div class="note bad">' + esc(e.message) + '</div>', 'admin'); });
+    }).catch(function (e) { if (e === STALE || seq !== M.seq) return; M.statsP = null; if (M.meta) frame('<div class="note bad">' + esc(e.message) + '</div>'); else A.mount('<div class="note bad">' + esc(e.message) + '</div>', 'admin'); });
   }
 
   /* ---------- نموذج إدخال عام ---------- */
@@ -172,7 +182,9 @@
   var VIEW = {};
 
   VIEW.dash = function () {
-    return live(api('stats')).then(function (d) {
+    var statsP = M.statsP || api('stats');
+    M.statsP = null;
+    return live(statsP).then(function (d) {
       var t = { students: 0, courses: 0, instructors: 0, sessions: 0, today: 0, absences: 0 };
       d.depts.forEach(function (x) { for (var k in t) t[k] += x[k]; });
       // اختيار القسم يبدأ من هنا: صفحات القسم تبقى مقفلة حتى يُختار
@@ -188,7 +200,8 @@
           return '<tr' + (x.id === M.dept ? ' class="sel"' : '') + '><td class="w">' + esc(x.name) + '</td><td>' + x.students + '</td><td>' + x.instructors + '</td><td>' + x.courses + '</td><td>' + x.sessions + '</td><td>' + x.today + '</td><td>' + x.absences + '</td></tr>';
         })), pick);
       var sel = $('#dashDept');
-      if (sel) sel.onchange = function () { M.dept = this.value; render(['dash']); if (M.dept) toast('القسم: ' + deptName(M.dept), 'ok', 2000); };
+      // اختيار القسم يعيد رسم «المتابعة» بنفس الأرقام المعروضة (بلا طلب جديد للخادم)
+      if (sel) sel.onchange = function () { M.dept = this.value; M.statsP = Promise.resolve(d); render(['dash']); if (M.dept) toast('القسم: ' + deptName(M.dept), 'ok', 2000); };
     });
   };
 
