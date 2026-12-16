@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>فحص قارئ الرمز</title>
+<style>
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-400-normal.woff2) format('woff2'); font-weight: 400; }
+  @font-face { font-family: Tajawal; src: url(fonts/tajawal-arabic-700-normal.woff2) format('woff2'); font-weight: 700; }
+  body { font-family: Tajawal, sans-serif; margin: 0; padding: 16px; background: #f4f6fb; color: #1b2550; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 4px 0 12px; color: #55607f; font-size: 14px; }
+  button, label.btn { display: block; width: 100%; box-sizing: border-box; font: 700 16px Tajawal, sans-serif; padding: 12px; margin: 8px 0;
+           border: 0; border-radius: 10px; background: #1b2550; color: #fff; text-align: center; cursor: pointer; }
+  button.alt { background: #fff; color: #1b2550; border: 1px solid #c9cfe0; }
+  #reader { margin: 10px 0; background: #000; border-radius: 10px; overflow: hidden; min-height: 40px; }
+  #log { background: #fff; border: 1px solid #dde2ee; border-radius: 10px; padding: 10px; font-size: 13px; white-space: pre-wrap; direction: ltr; text-align: left; min-height: 80px; }
+  .ok { color: #137a3a; font-weight: 700; }
+  #file { display: none; }
+</style>
+</head>
+<body>
+<h1>فحص قارئ الرمز</h1>
+<p>جرّب الأزرار بالترتيب على الهاتف الذي لا يقرأ الرمز، وأمام الكاميرا هوية طالب. ثم صوّر هذه الصفحة كاملة وأرسلها.</p>
+<button id="bA">1) المسح بإعدادات النظام الحالية</button>
+<button id="bB" class="alt">2) المسح بإعداد مبسّط (دقة أقل، بدون القارئ المدمج)</button>
+<label class="btn" for="file">3) التقاط صورة للرمز بكاميرا الهاتف</label>
+<input type="file" id="file" accept="image/*" capture="environment">
+<button id="bS" class="alt">إيقاف الكاميرا</button>
+<div id="reader"></div>
+<div id="log"></div>
+<script src="lib/html5-qrcode.min.js"></script>
+<script>
+(function () {
+  var logEl = document.getElementById('log'), t0 = Date.now(), sc = null, hits = 0, mode = '';
+  function log(s, cls) {
+    var d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.textContent = ((Date.now() - t0) / 1000).toFixed(1) + 's  ' + s;
+    logEl.appendChild(d);
+  }
+  log('UA: ' + navigator.userAgent);
+  log('standalone: ' + (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches));
+  log('BarcodeDetector: ' + ('BarcodeDetector' in window));
+  if ('BarcodeDetector' in window && BarcodeDetector.getSupportedFormats) {
+    BarcodeDetector.getSupportedFormats().then(function (f) { log('formats: ' + f.join(',')); }, function (e) { log('formats error: ' + e); });
+  }
+  log('mediaDevices: ' + !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+  var F = window.Html5QrcodeSupportedFormats;
+  function stop() {
+    if (!sc) return Promise.resolve();
+    var s = sc; sc = null;
+    return Promise.resolve().then(function () { return s.stop(); }).then(function () { s.clear(); }).catch(function () {});
+  }
+  function videoInfo() {
+    var v = document.querySelector('#reader video');
+    if (!v) { log('لا يوجد عنصر فيديو'); return; }
+    var tr = v.srcObject && v.srcObject.getVideoTracks && v.srcObject.getVideoTracks()[0];
+    var st = tr && tr.getSettings ? tr.getSettings() : {};
+    var caps = tr && tr.getCapabilities ? tr.getCapabilities() : {};
+    log('video ' + v.videoWidth + 'x' + v.videoHeight + ' settings=' + JSON.stringify(st));
+    log('zoom cap: ' + JSON.stringify(caps.zoom || null) + ' focus: ' + JSON.stringify(caps.focusMode || null));
+  }
+  function start(simple) {
+    stop().then(function () {
+      hits = 0; mode = simple ? 'B' : 'A';
+      document.getElementById('reader').innerHTML = '';
+      var cfg = { formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39], verbose: false, useBarCodeDetectorIfSupported: !simple };
+      sc = new Html5Qrcode('reader', cfg);
+      var box = function (w, h) { var s = Math.max(120, Math.floor(Math.min(w, h) * 0.8)); return { width: s, height: s }; };
+      var opts = simple ? { fps: 10, qrbox: box }
+                        : { fps: 15, disableFlip: true, qrbox: box,
+                            videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } };
+      log('بدء ' + mode + ' ...');
+      var frames = 0;
+      return sc.start({ facingMode: 'environment' }, opts, function (text) {
+        hits++;
+        if (hits === 1) log('✔ قُرئ الرمز (' + mode + '): ' + text, 'ok');
+      }, function () { frames++; }).then(function () {
+        log('الكاميرا تعمل (' + mode + ')');
+        setTimeout(videoInfo, 1500);
+        setTimeout(function () { if (sc) log('محاولات قراءة خلال 8 ثوان (' + mode + '): ' + frames + '، نجاح: ' + hits); }, 8000);
+      });
+    }).catch(function (e) { log('خطأ ' + mode + ': ' + (e && (e.name || '') + ' ' + (e.message || e))); });
+  }
+  document.getElementById('bA').onclick = function () { start(false); };
+  document.getElementById('bB').onclick = function () { start(true); };
+  document.getElementById('bS').onclick = function () { stop().then(function () { log('أُوقفت الكاميرا'); }); };
+  document.getElementById('file').onchange = function () {
+    var f = this.files && this.files[0];
+    if (!f) return;
+    stop().then(function () {
+      log('صورة: ' + Math.round(f.size / 1024) + 'KB، جاري القراءة...');
+      var s = new Html5Qrcode('reader', { formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39], verbose: false });
+      return s.scanFile(f, false).then(function (text) { log('✔ قُرئ الرمز من الصورة: ' + text, 'ok'); },
+                                          function (e) { log('لم يُقرأ الرمز من الصورة: ' + e); });
+    });
+    this.value = '';
+  };
+  window.onerror = function (m) { log('JS error: ' + m); };
+})();
+</script>
+</body>
+</html>
